@@ -153,6 +153,7 @@ my sub create_ticket_do : prototype($$$$$) {
         && ($ticketuser eq 'root@pam' || $ticketuser eq $username)
     ) {
         # valid ticket. Note: root@pam can create tickets for other users
+        $rpcenv->check_user_enabled('root@pam') if $ticketuser eq 'root@pam';
     } else {
         ($username, $tfa_info) = PVE::AccessControl::authenticate_user(
             $username, $pw_or_ticket, $otp, $tfa_challenge,
