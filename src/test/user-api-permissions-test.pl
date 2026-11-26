@@ -11,6 +11,7 @@ use PVE::AccessControl;
 use PVE::API2::User;
 use PVE::Auth::PVE;
 use PVE::RPCEnvironment;
+use PVE::TokenConfig;
 
 # Check root@pam and PAM realm permission boundaries in the user API handlers, running both the
 # API permission check and the handler with the cluster file system and external hooks mocked out.
@@ -31,6 +32,7 @@ my $read = sub($file) {
     return PVE::AccessControl::parse_user_config($file, $user_cfg_raw) if $file eq 'user.cfg';
     return { ids => { pam => { type => 'pam' }, pve => { type => 'pve' } } }
         if $file eq 'domains.cfg';
+    return {} if $file eq 'datacenter.cfg';
     return bless({}, 'MockTFA') if $file eq 'priv/tfa.cfg';
     die "unexpected cfs_read_file('$file') call\n";
 };
@@ -64,6 +66,12 @@ $api_user_module->mock(
 
 my $auth_pve_module = Test::MockModule->new('PVE::Auth::PVE');
 $auth_pve_module->mock(delete_user => sub { return });
+
+my $token_config_module = Test::MockModule->new('PVE::TokenConfig');
+$token_config_module->mock(
+    generate_token => sub($tokenid) { return 'secret' },
+    delete_token => sub($tokenid) { return },
+);
 
 my $rpcenv = PVE::RPCEnvironment->init('cli');
 
@@ -204,5 +212,48 @@ for my $caller (qw(user-admin@pve root@pam!full)) {
     );
     is($tfa_unlock_calls, 1, "$caller unlock_tfa called api_unlock_tfa for regular user");
 }
+
+# token endpoints: only root@pam may create, update, or remove tokens of root@pam
+for my $caller (qw(user-admin@pve admin@pve root@pam!full)) {
+    for my $case (
+        ['generate privsep token', 'generate_token', { tokenid => 'new', privsep => 1 }],
+        ['generate full token', 'generate_token', { tokenid => 'new', privsep => 0 }],
+        ['enable privsep on token', 'update_token_info', { tokenid => 'full', privsep => 1 }],
+        ['update privsep token', 'update_token_info', { tokenid => 'sep', comment => 'x' }],
+        ['remove token', 'remove_token', { tokenid => 'full' }],
+    ) {
+        my ($desc, $method, $extra) = $case->@*;
+        reset_config();
+        my $before = $user_cfg_raw;
+        like(
+            call($caller, $method, { userid => 'root@pam', %$extra }),
+            $perm_denied,
+            "$caller cannot $desc for root\@pam",
+        );
+        is($lock_calls, 0, "$caller rejected $method ($desc) did not lock user.cfg");
+        is($user_cfg_raw, $before, "$caller rejected $method ($desc) left user.cfg unchanged");
+    }
+}
+
+reset_config();
+is(
+    call('root@pam', 'generate_token', { userid => 'root@pam', tokenid => 'new', privsep => 1 }),
+    '',
+    'root@pam can create a token for itself',
+);
+is(
+    call(
+        'root@pam',
+        'update_token_info',
+        { userid => 'root@pam', tokenid => 'new', comment => 'ok' },
+    ),
+    '',
+    'root@pam can update its own token',
+);
+is(
+    call('root@pam', 'remove_token', { userid => 'root@pam', tokenid => 'new' }),
+    '',
+    'root@pam can remove its own token',
+);
 
 done_testing();

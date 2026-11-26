@@ -788,7 +788,8 @@ __PACKAGE__->register_method({
         description =>
             "Creating a token without privilege separation for another user also requires"
             . " 'Realm.AllocateUser' on '/access/realm/<realm>' of that user and"
-            . " 'Permissions.Modify' on '/'. An API token does not count as its owning user.",
+            . " 'Permissions.Modify' on '/'. An API token does not count as its owning user."
+            . " Only 'root\@pam' may create tokens for 'root\@pam'.",
         check => [
             'or', ['userid-param', 'self'], ['userid-group', ['User.Modify']],
         ],
@@ -834,6 +835,8 @@ __PACKAGE__->register_method({
 
         my ($userid, undef, $realm) =
             PVE::AccessControl::verify_username(extract_param($param, 'userid'));
+
+        $check_root_only->($userid, $rpcenv);
 
         my $privsep = $param->{privsep} // 1;
         if (!$privsep && $authuser ne $userid) {
@@ -901,7 +904,8 @@ __PACKAGE__->register_method({
             "For a token of another user, regenerating the secret, or any update that leaves"
             . " privilege separation disabled, also requires 'Realm.AllocateUser' on"
             . " '/access/realm/<realm>' of that user and 'Permissions.Modify' on '/'. An API token"
-            . " does not count as its owning user.",
+            . " does not count as its owning user. Only 'root\@pam' may update tokens of"
+            . " 'root\@pam'.",
         check => [
             'or', ['userid-param', 'self'], ['userid-group', ['User.Modify']],
         ],
@@ -951,6 +955,8 @@ __PACKAGE__->register_method({
 
         my ($userid, undef, $realm) =
             PVE::AccessControl::verify_username(extract_param($param, 'userid'));
+        $check_root_only->($userid, $rpcenv);
+
         my $tokenid = extract_param($param, 'tokenid');
         my $regenerate = extract_param($param, 'regenerate');
 
@@ -1037,6 +1043,7 @@ __PACKAGE__->register_method({
     description => "Remove API token for a specific user.",
     protected => 1,
     permissions => {
+        description => "Only 'root\@pam' may remove tokens of 'root\@pam'.",
         check => [
             'or', ['userid-param', 'self'], ['userid-group', ['User.Modify']],
         ],
@@ -1053,6 +1060,8 @@ __PACKAGE__->register_method({
         my ($param) = @_;
 
         my $userid = PVE::AccessControl::verify_username(extract_param($param, 'userid'));
+        $check_root_only->($userid);
+
         my $tokenid = extract_param($param, 'tokenid');
 
         my $usercfg = cfs_read_file("user.cfg");

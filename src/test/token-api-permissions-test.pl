@@ -54,6 +54,8 @@ sub call($authuser, $method, $param) {
         user:access-admin@pve:1:0::::::
         user:user-admin@pve:1:0::::::
         user:alice@pve:1:0::::::
+        token:root@pam!full:0:0::
+        token:root@pam!sep:0:1::
         token:alice@pve!full:0:0::
         token:alice@pve!sep:0:1::
 
@@ -96,7 +98,7 @@ like(
     'user admin cannot create a token without privsep',
 );
 like(
-    generate('access-admin@pve', 'root@pam', 0),
+    generate('access-admin@pve', 'alice@pve', 0),
     $denied,
     "'Permissions.Modify' on '/access' does not allow creating a token without privsep",
 );
@@ -128,6 +130,56 @@ is(
     call('user-admin@pve', 'remove_token', { userid => 'alice@pve', tokenid => 'full' }),
     '',
     'user admin can remove a token without privsep',
+);
+
+my $root_denied = qr/Permission check failed/;
+
+for my $caller (qw(user-admin@pve access-admin@pve admin@pve root@pam!full)) {
+    like(
+        generate($caller, 'root@pam', 1),
+        $root_denied,
+        "$caller cannot create a privsep root token",
+    );
+    like(generate($caller, 'root@pam', 0), $root_denied, "$caller cannot create a full root token");
+    like(
+        call(
+            $caller,
+            'update_token_info',
+            { userid => 'root@pam', tokenid => 'full', privsep => 1 },
+        ),
+        $root_denied,
+        "$caller cannot enable privsep on a root token",
+    );
+    like(
+        call(
+            $caller,
+            'update_token_info',
+            { userid => 'root@pam', tokenid => 'sep', comment => 'x' },
+        ),
+        $root_denied,
+        "$caller cannot update a privsep root token",
+    );
+    like(
+        call($caller, 'remove_token', { userid => 'root@pam', tokenid => 'full' }),
+        $root_denied,
+        "$caller cannot remove a root token",
+    );
+}
+
+is(generate('root@pam', 'root@pam', 0), '', 'root@pam can create its own token');
+is(
+    call(
+        'root@pam',
+        'update_token_info',
+        { userid => 'root@pam', tokenid => 'full', privsep => 1 },
+    ),
+    '',
+    'root@pam can update its own token',
+);
+is(
+    call('root@pam', 'remove_token', { userid => 'root@pam', tokenid => 'full' }),
+    '',
+    'root@pam can remove its own token',
 );
 
 done_testing();
