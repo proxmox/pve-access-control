@@ -107,4 +107,58 @@ is(
 unlike($user_cfg_raw, qr/^user:alice\@pve:/m, 'regular user was removed from user.cfg');
 is($tfa_remove_calls, 1, 'regular user deletion removed TFA');
 
+my $perm_denied = qr/Permission check failed/;
+
+# update_user: only root@pam may modify root@pam (including enable/expire/keys/email/groups)
+for my $caller (qw(user-admin@pve admin@pve root@pam!full)) {
+    for my $case (
+        ['disable', 1, { enable => 0 }],
+        ['re-enable', 0, { enable => 1 }],
+        ['set keys', 1, { keys => 'injectedkey1' }],
+        ['set expire', 1, { expire => 12345 }],
+        ['set email', 1, { email => 'attacker@example.com' }],
+        ['set groups', 1, { groups => 'g1' }],
+    ) {
+        my ($desc, $root_enable, $extra) = $case->@*;
+        reset_config($root_enable);
+        my $before = $user_cfg_raw;
+        like(
+            call($caller, 'update_user', { userid => 'root@pam', %$extra }),
+            $perm_denied,
+            "$caller cannot $desc on root\@pam",
+        );
+        is($lock_calls, 0, "$caller rejected update_user ($desc) did not lock user.cfg");
+        is($user_cfg_raw, $before, "$caller rejected update_user ($desc) left user.cfg unchanged");
+    }
+}
+
+# root@pam can still disable and re-enable itself (e.g. via API or local pveum CLI)
+reset_config(1);
+is(
+    call('root@pam', 'update_user', { userid => 'root@pam', enable => 0 }),
+    '',
+    'root@pam can disable itself',
+);
+like($user_cfg_raw, qr/^user:root\@pam:0:/m, 'root@pam is marked disabled in user.cfg');
+is(
+    call('root@pam', 'update_user', { userid => 'root@pam', enable => 1 }),
+    '',
+    'root@pam can re-enable itself',
+);
+like($user_cfg_raw, qr/^user:root\@pam:1:/m, 'root@pam is marked enabled again in user.cfg');
+is(
+    call('root@pam', 'update_user', { userid => 'root@pam', comment => 'admin' }),
+    '',
+    'root@pam can update its own metadata',
+);
+like($user_cfg_raw, qr/^user:root\@pam:1:0::::admin:/m, 'root@pam comment was updated');
+
+reset_config();
+is(
+    call('user-admin@pve', 'update_user', { userid => 'alice@pve', enable => 0 }),
+    '',
+    'user admin can still update a regular user',
+);
+like($user_cfg_raw, qr/^user:alice\@pve:0:/m, 'regular user was disabled');
+
 done_testing();

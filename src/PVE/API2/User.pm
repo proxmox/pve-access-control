@@ -145,6 +145,16 @@ my $check_foreign_token_privs = sub {
     $rpcenv->check($authuser, '/', ['Permissions.Modify']);
 };
 
+my $check_root_only = sub {
+    my ($userid, $rpcenv) = @_;
+
+    return if $userid ne 'root@pam';
+
+    $rpcenv //= PVE::RPCEnvironment::get();
+    my $authuser = $rpcenv->get_user();
+    raise_perm_exc() if $authuser ne 'root@pam';
+};
+
 my $extract_user_data = sub {
     my ($data, $full) = @_;
 
@@ -438,6 +448,7 @@ __PACKAGE__->register_method({
     path => '{userid}',
     method => 'PUT',
     permissions => {
+        description => "Only 'root\@pam' may modify 'root\@pam'.",
         check => ['userid-group', ['User.Modify'], groups_param => 'update'],
     },
     description => "Update user configuration.",
@@ -465,6 +476,8 @@ __PACKAGE__->register_method({
         my ($param) = @_;
 
         my ($username, $ruid, $realm) = PVE::AccessControl::verify_username($param->{userid});
+
+        $check_root_only->($username);
 
         PVE::AccessControl::lock_user_config(
             sub {
