@@ -216,7 +216,18 @@ __PACKAGE__->register_method({
 
                         my $entry = { enable => 1 };
                         if (defined(my $email = $info->{'email'})) {
-                            $entry->{email} = $email;
+                            if (
+                                !ref($email)
+                                && length($email) <= 254
+                                && defined(PVE::JSONSchema::pve_verify_email($email, 1))
+                            ) {
+                                $entry->{email} = $email;
+                            } else {
+                                syslog(
+                                    'warn',
+                                    "openid email claim for user '$username' is invalid, ignoring",
+                                );
+                            }
                         }
                         if (defined(my $given_name = $info->{'given_name'})) {
                             $entry->{firstname} = $given_name;

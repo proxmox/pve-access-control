@@ -1762,10 +1762,18 @@ sub write_user_config {
         my $firstname = $d->{firstname} ? PVE::Tools::encode_text($d->{firstname}) : '';
         my $lastname = $d->{lastname} ? PVE::Tools::encode_text($d->{lastname}) : '';
         my $email = $d->{email} || '';
+        if ($email =~ /[:\r\n]/) {
+            warn "user config - ignore invalid email for user '$user'\n";
+            $email = '';
+        }
         my $comment = $d->{comment} ? PVE::Tools::encode_text($d->{comment}) : '';
         my $expire = int($d->{expire} || 0);
         my $enable = $d->{enable} ? 1 : 0;
         my $keys = $d->{keys} ? $d->{keys} : '';
+        if ($keys =~ /[:\r\n]/) {
+            warn "user config - ignore invalid keys for user '$user'\n";
+            $keys = '';
+        }
         $data .= "user:$user:$enable:$expire:$firstname:$lastname:$email:$comment:$keys:\n";
 
         my $user_tokens = $d->{tokens};
