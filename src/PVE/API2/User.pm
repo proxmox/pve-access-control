@@ -683,6 +683,7 @@ __PACKAGE__->register_method({
     protected => 1,
     description => "Unlock a user's TFA authentication.",
     permissions => {
+        description => "Only 'root\@pam' may unlock TFA for 'root\@pam'.",
         check => ['userid-group', ['User.Modify']],
     },
     parameters => {
@@ -695,7 +696,8 @@ __PACKAGE__->register_method({
     code => sub {
         my ($param) = @_;
 
-        my $userid = extract_param($param, "userid");
+        my $userid = PVE::AccessControl::verify_username(extract_param($param, "userid"));
+        $check_root_only->($userid);
 
         my $user_was_locked = PVE::AccessControl::lock_tfa_config(sub {
             my $tfa_cfg = cfs_read_file('priv/tfa.cfg');

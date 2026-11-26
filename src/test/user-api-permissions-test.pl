@@ -15,12 +15,23 @@ use PVE::RPCEnvironment;
 # Check root@pam and PAM realm permission boundaries in the user API handlers, running both the
 # API permission check and the handler with the cluster file system and external hooks mocked out.
 
-my ($user_cfg_raw, $lock_calls, $tfa_remove_calls);
+my ($user_cfg_raw, $lock_calls, $tfa_lock_calls, $tfa_remove_calls, $tfa_unlock_calls);
+
+{
+
+    package MockTFA;
+
+    sub api_unlock_tfa($self, $userid) {
+        $tfa_unlock_calls++;
+        return 1;
+    }
+}
 
 my $read = sub($file) {
     return PVE::AccessControl::parse_user_config($file, $user_cfg_raw) if $file eq 'user.cfg';
     return { ids => { pam => { type => 'pam' }, pve => { type => 'pve' } } }
         if $file eq 'domains.cfg';
+    return bless({}, 'MockTFA') if $file eq 'priv/tfa.cfg';
     die "unexpected cfs_read_file('$file') call\n";
 };
 
@@ -29,6 +40,10 @@ $access_control_module->mock(
     cfs_read_file => $read,
     lock_user_config => sub($code, $errmsg = undef) {
         $lock_calls++;
+        return $code->();
+    },
+    lock_tfa_config => sub($code, $errmsg = undef) {
+        $tfa_lock_calls++;
         return $code->();
     },
     user_remove_tfa => sub($userid) {
@@ -41,6 +56,7 @@ my $api_user_module = Test::MockModule->new('PVE::API2::User');
 $api_user_module->mock(
     cfs_read_file => $read,
     cfs_write_file => sub($file, $cfg) {
+        return if $file eq 'priv/tfa.cfg';
         die "unexpected cfs_write_file('$file') call\n" if $file ne 'user.cfg';
         $user_cfg_raw = PVE::AccessControl::write_user_config($file, $cfg);
     },
@@ -66,7 +82,9 @@ sub reset_config($root_enable = 1) {
         acl:1:/access:user-admin\@pve:PVEUserAdmin:
         EOF
     $lock_calls = 0;
+    $tfa_lock_calls = 0;
     $tfa_remove_calls = 0;
+    $tfa_unlock_calls = 0;
 }
 
 sub call($authuser, $method, $param) {
@@ -160,5 +178,31 @@ is(
     'user admin can still update a regular user',
 );
 like($user_cfg_raw, qr/^user:alice\@pve:0:/m, 'regular user was disabled');
+
+# unlock_tfa: only root@pam may unlock TFA for root@pam; tokens stay allowed for non-root targets
+for my $caller (qw(user-admin@pve admin@pve root@pam!full)) {
+    reset_config();
+    like(
+        call($caller, 'unlock_tfa', { userid => 'root@pam' }),
+        $perm_denied,
+        "$caller cannot unlock TFA for root\@pam",
+    );
+    is($tfa_lock_calls, 0, "$caller rejected unlock_tfa did not lock tfa.cfg");
+    is($tfa_unlock_calls, 0, "$caller rejected unlock_tfa did not unlock TFA");
+}
+
+reset_config();
+is(call('root@pam', 'unlock_tfa', { userid => 'root@pam' }), '', 'root@pam can unlock its own TFA');
+is($tfa_unlock_calls, 1, 'root@pam unlock_tfa called api_unlock_tfa');
+
+for my $caller (qw(user-admin@pve root@pam!full)) {
+    reset_config();
+    is(
+        call($caller, 'unlock_tfa', { userid => 'alice@pve' }),
+        '',
+        "$caller can still unlock TFA for a regular user",
+    );
+    is($tfa_unlock_calls, 1, "$caller unlock_tfa called api_unlock_tfa for regular user");
+}
 
 done_testing();
