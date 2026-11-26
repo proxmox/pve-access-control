@@ -14,7 +14,8 @@ use PVE::Auth::PVE;
 use PVE::Cluster;
 use PVE::RPCEnvironment;
 
-# Check TFA handling in POST /access/ticket, including one-step 'otp' login.
+# Check that POST /access/ticket with path+privs (verify_auth) does not accept password-only auth
+# for TFA-enabled users, and that supplying a valid immediate 'otp' completes TFA in one step.
 
 my $priv = Crypt::OpenSSL::RSA->generate_key(2048);
 my $pub = Crypt::OpenSSL::RSA->new_public_key($priv->get_public_key_string());
@@ -84,8 +85,63 @@ my $rpcenv = PVE::RPCEnvironment->init('cli');
 $rpcenv->{user_cfg} = PVE::AccessControl::parse_user_config('user.cfg', $user_cfg_raw);
 $rpcenv->{aclcache} = {};
 
-# Single-step ticket login with valid immediate otp returns a full ticket (no NeedTFA)
+# 1. verify_auth (path + privs) rejects password-only login for TFA user
+@syslog = ();
 my $res = eval {
+    PVE::API2::AccessControl->create_ticket({
+        username => 'tfauser@pve',
+        password => 'goodpw',
+        path => '/',
+        privs => 'Sys.Audit',
+    });
+};
+like($@, qr/authentication failure/, 'verify_auth rejects password-only auth for TFA user');
+ok(
+    scalar(grep { /missing 2nd factor/ } @syslog),
+    'verify_auth failure reason is missing 2nd factor',
+);
+
+# 2. verify_auth succeeds when a valid immediate otp is supplied
+@syslog = ();
+$res = eval {
+    PVE::API2::AccessControl->create_ticket({
+        username => 'tfauser@pve',
+        password => 'goodpw',
+        otp => 'totp:123456',
+        path => '/',
+        privs => 'Sys.Audit',
+    });
+};
+is($@, '', 'verify_auth succeeds with valid immediate otp');
+is($res->{username}, 'tfauser@pve', 'verify_auth returns authenticated username');
+
+# 3. verify_auth rejects wrong immediate otp
+@syslog = ();
+$res = eval {
+    PVE::API2::AccessControl->create_ticket({
+        username => 'tfauser@pve',
+        password => 'goodpw',
+        otp => 'totp:000000',
+        path => '/',
+        privs => 'Sys.Audit',
+    });
+};
+like($@, qr/authentication failure/, 'verify_auth rejects wrong immediate otp');
+
+# 4. verify_auth still succeeds with password only for non-TFA user
+$res = eval {
+    PVE::API2::AccessControl->create_ticket({
+        username => 'plain@pve',
+        password => 'goodpw',
+        path => '/',
+        privs => 'Sys.Audit',
+    });
+};
+is($@, '', 'verify_auth succeeds with password only for non-TFA user');
+is($res->{username}, 'plain@pve', 'verify_auth returns non-TFA username');
+
+# 5. Single-step ticket login with valid immediate otp returns a full ticket (no NeedTFA)
+$res = eval {
     PVE::API2::AccessControl->create_ticket({
         username => 'tfauser@pve',
         password => 'goodpw',
@@ -100,7 +156,7 @@ is(
     'one-step ticket login issues a full ticket for the user',
 );
 
-# Two-step ticket login without otp still returns a NeedTFA challenge ticket
+# 6. Two-step ticket login without otp still returns a NeedTFA challenge ticket
 $res = eval {
     PVE::API2::AccessControl->create_ticket({
         username => 'tfauser@pve',
@@ -114,5 +170,9 @@ is(
     undef,
     'challenge ticket is not accepted as a full ticket',
 );
+
+# 7. Scalar-context authenticate_user rejects pending TFA challenge
+eval { my $u = PVE::AccessControl::authenticate_user('tfauser@pve', 'goodpw', undef); };
+like($@, qr/missing 2nd factor/, 'scalar-context authenticate_user dies when TFA is still pending');
 
 done_testing();

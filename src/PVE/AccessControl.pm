@@ -781,14 +781,18 @@ sub authenticate_user : prototype($$$;$) {
     if ($tfa_challenge) {
         # This is the 2nd factor, use the password for the OTP response.
         my $tfa_challenge = authenticate_2nd_new($username, $realm, $password, $tfa_challenge);
-        return wantarray ? ($username, $tfa_challenge) : $username;
+        return ($username, $tfa_challenge) if wantarray;
+        die "missing 2nd factor\n" if defined($tfa_challenge);
+        return $username;
     }
 
     $plugin->authenticate_user($cfg, $realm, $ruid, $password);
 
     # This is the first factor with an optional immediate 2nd factor for TOTP:
     $tfa_challenge = authenticate_2nd_new($username, $realm, $otp, undef);
-    return wantarray ? ($username, $tfa_challenge) : $username;
+    return ($username, $tfa_challenge) if wantarray;
+    die "missing 2nd factor\n" if defined($tfa_challenge);
+    return $username;
 }
 
 sub authenticate_2nd_new_do : prototype($$$$) {

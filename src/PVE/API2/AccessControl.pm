@@ -119,9 +119,11 @@ my sub verify_auth : prototype($$$$$$) {
         # valid old-stlye vnc ticket without port - for tickets with port, use the 'vncticket'
         # endpoint
     } else {
-        $username = PVE::AccessControl::authenticate_user(
+        my $tfa_info;
+        ($username, $tfa_info) = PVE::AccessControl::authenticate_user(
             $username, $pw_or_ticket, $otp,
         );
+        die "missing 2nd factor\n" if defined($tfa_info);
     }
 
     my $privlist = [PVE::Tools::split_list($privs)];
