@@ -864,6 +864,7 @@ sub authenticate_2nd_new_do : prototype($$$$) {
                 $tfa_done = 1;
                 $result =
                     $tfa_cfg->authentication_verify2($username, $tfa_challenge, $tfa_response);
+                $tfa_challenge = undef;
             } else {
                 die "no such challenge\n";
             }

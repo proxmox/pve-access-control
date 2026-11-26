@@ -25,6 +25,7 @@ check:
 	perl -I.. token-api-permissions-test.pl
 	perl -I.. ticket-verify-test.pl
 	perl -I.. ticket-create-test.pl
+	perl -I.. ticket-tfa-auth-test.pl
 	perl -I.. realm-group-name-0-test.pl
 	perl -I.. openid-autocreate-email-test.pl
 	perl -I.. api-tests.pl
