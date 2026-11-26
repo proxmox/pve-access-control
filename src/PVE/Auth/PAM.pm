@@ -87,7 +87,7 @@ sub store_password {
 
     my $epw = PVE::Tools::encrypt_pw($password, 'y');
 
-    push @$cmd, '-p', $epw, $username;
+    push @$cmd, '-p', $epw, '--', $username;
 
     run_command($cmd, errmsg => 'change password failed');
 }
