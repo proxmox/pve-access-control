@@ -1,0 +1,110 @@
+#!/usr/bin/perl
+
+use v5.36;
+
+use lib qw(..);
+
+use Test::MockModule;
+use Test::More;
+
+use PVE::AccessControl;
+use PVE::API2::User;
+use PVE::Auth::PVE;
+use PVE::RPCEnvironment;
+
+# Check root@pam and PAM realm permission boundaries in the user API handlers, running both the
+# API permission check and the handler with the cluster file system and external hooks mocked out.
+
+my ($user_cfg_raw, $lock_calls, $tfa_remove_calls);
+
+my $read = sub($file) {
+    return PVE::AccessControl::parse_user_config($file, $user_cfg_raw) if $file eq 'user.cfg';
+    return { ids => { pam => { type => 'pam' }, pve => { type => 'pve' } } }
+        if $file eq 'domains.cfg';
+    die "unexpected cfs_read_file('$file') call\n";
+};
+
+my $access_control_module = Test::MockModule->new('PVE::AccessControl');
+$access_control_module->mock(
+    cfs_read_file => $read,
+    lock_user_config => sub($code, $errmsg = undef) {
+        $lock_calls++;
+        return $code->();
+    },
+    user_remove_tfa => sub($userid) {
+        $tfa_remove_calls++;
+        return;
+    },
+);
+
+my $api_user_module = Test::MockModule->new('PVE::API2::User');
+$api_user_module->mock(
+    cfs_read_file => $read,
+    cfs_write_file => sub($file, $cfg) {
+        die "unexpected cfs_write_file('$file') call\n" if $file ne 'user.cfg';
+        $user_cfg_raw = PVE::AccessControl::write_user_config($file, $cfg);
+    },
+);
+
+my $auth_pve_module = Test::MockModule->new('PVE::Auth::PVE');
+$auth_pve_module->mock(delete_user => sub { return });
+
+my $rpcenv = PVE::RPCEnvironment->init('cli');
+
+sub reset_config($root_enable = 1) {
+    $user_cfg_raw = <<~"EOF";
+        user:root\@pam:$root_enable:0::::::
+        user:admin\@pve:1:0::::::
+        user:user-admin\@pve:1:0::::::
+        user:alice\@pve:1:0::::::
+        token:root\@pam!full:0:0::
+        token:root\@pam!sep:0:1::
+
+        group:g1::
+
+        acl:1:/:admin\@pve:Administrator:
+        acl:1:/access:user-admin\@pve:PVEUserAdmin:
+        EOF
+    $lock_calls = 0;
+    $tfa_remove_calls = 0;
+}
+
+sub call($authuser, $method, $param) {
+    $rpcenv->{user_cfg} = PVE::AccessControl::parse_user_config('user.cfg', $user_cfg_raw);
+    $rpcenv->{aclcache} = {};
+    $rpcenv->set_user($authuser);
+
+    my $info = PVE::API2::User->map_method_by_name($method);
+    eval {
+        $rpcenv->check_api2_permissions($info->{permissions}, $authuser, {%$param});
+        PVE::API2::User->$method({%$param});
+    };
+    return $@;
+}
+
+# delete_user: deleting root@pam is refused for every caller before locking user.cfg or wiping TFA
+for my $caller (qw(user-admin@pve admin@pve root@pam)) {
+    for my $root_enable (1, 0) {
+        reset_config($root_enable);
+        my $before = $user_cfg_raw;
+        like(
+            call($caller, 'delete_user', { userid => 'root@pam' }),
+            qr/cannot delete user 'root\@pam'/,
+            "$caller cannot delete root\@pam (enable=$root_enable)",
+        );
+        is($lock_calls, 0, "$caller rejected delete_user did not lock user.cfg");
+        is($tfa_remove_calls, 0, "$caller rejected delete_user did not remove TFA");
+        is($user_cfg_raw, $before, "$caller rejected delete_user left user.cfg unchanged");
+    }
+}
+
+reset_config();
+is(
+    call('user-admin@pve', 'delete_user', { userid => 'alice@pve' }),
+    '',
+    'user admin can still delete a regular user',
+);
+unlike($user_cfg_raw, qr/^user:alice\@pve:/m, 'regular user was removed from user.cfg');
+is($tfa_remove_calls, 1, 'regular user deletion removed TFA');
+
+done_testing();

@@ -536,6 +536,8 @@ __PACKAGE__->register_method({
 
         my ($userid, $ruid, $realm) = PVE::AccessControl::verify_username($param->{userid});
 
+        die "cannot delete user 'root\@pam'\n" if $userid eq 'root@pam';
+
         PVE::AccessControl::lock_user_config(
             sub {
                 my $usercfg = cfs_read_file("user.cfg");

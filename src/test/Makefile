@@ -19,6 +19,7 @@ check:
 	perl -I.. token-policy-test.pl
 	perl -I.. token-policy-api-test.pl
 	perl -I.. user-api-groups-test.pl
+	perl -I.. user-api-permissions-test.pl
 	perl -I.. acl-api-members-test.pl
 	perl -I.. acl-api-permissions-test.pl
 	perl -I.. token-api-permissions-test.pl
