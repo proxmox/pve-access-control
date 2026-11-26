@@ -16,7 +16,14 @@ use PVE::TokenConfig;
 # Check root@pam and PAM realm permission boundaries in the user API handlers, running both the
 # API permission check and the handler with the cluster file system and external hooks mocked out.
 
-my ($user_cfg_raw, $lock_calls, $tfa_lock_calls, $tfa_remove_calls, $tfa_unlock_calls);
+my (
+    $user_cfg_raw,
+    $lock_calls,
+    $tfa_lock_calls,
+    $tfa_remove_calls,
+    $tfa_unlock_calls,
+    $set_password_calls,
+);
 
 {
 
@@ -50,6 +57,10 @@ $access_control_module->mock(
     },
     user_remove_tfa => sub($userid) {
         $tfa_remove_calls++;
+        return;
+    },
+    domain_set_password => sub($realm, $ruid, $password) {
+        $set_password_calls++;
         return;
     },
 );
@@ -93,6 +104,7 @@ sub reset_config($root_enable = 1) {
     $tfa_lock_calls = 0;
     $tfa_remove_calls = 0;
     $tfa_unlock_calls = 0;
+    $set_password_calls = 0;
 }
 
 sub call($authuser, $method, $param) {
@@ -255,5 +267,48 @@ is(
     '',
     'root@pam can remove its own token',
 );
+
+# create_user: only root@pam may set a password on the pam realm
+for my $caller (qw(user-admin@pve admin@pve root@pam!full)) {
+    reset_config();
+    my $before = $user_cfg_raw;
+    like(
+        call($caller, 'create_user', { userid => 'bob@pam', password => 'secret123' }),
+        $perm_denied,
+        "$caller cannot set password when creating a pam user",
+    );
+    is($lock_calls, 0, "$caller rejected create_user did not lock user.cfg");
+    is($set_password_calls, 0, "$caller rejected create_user did not set password");
+    is($user_cfg_raw, $before, "$caller rejected create_user left user.cfg unchanged");
+}
+
+reset_config();
+is(
+    call('root@pam', 'create_user', { userid => 'bob@pam', password => 'secret123' }),
+    '',
+    'root@pam can set password when creating a pam user',
+);
+is($set_password_calls, 1, 'root@pam create_user called domain_set_password');
+like($user_cfg_raw, qr/^user:bob\@pam:1:/m, 'pam user created by root@pam');
+
+for my $caller (qw(user-admin@pve admin@pve)) {
+    reset_config();
+    is(
+        call($caller, 'create_user', { userid => 'bob@pam' }),
+        '',
+        "$caller can still create a pam user without password",
+    );
+    is($set_password_calls, 0, "$caller pam create_user without password did not set password");
+    like($user_cfg_raw, qr/^user:bob\@pam:1:/m, "pam user created without password by $caller");
+
+    reset_config();
+    is(
+        call($caller, 'create_user', { userid => 'bob@pve', password => 'secret123' }),
+        '',
+        "$caller can still create a pve user with password",
+    );
+    is($set_password_calls, 1, "$caller pve create_user called domain_set_password");
+    like($user_cfg_raw, qr/^user:bob\@pve:1:/m, "pve user created with password by $caller");
+}
 
 done_testing();

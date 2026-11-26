@@ -309,7 +309,7 @@ __PACKAGE__->register_method({
     method => 'POST',
     permissions => {
         description =>
-            "You need 'Realm.AllocateUser' on '/access/realm/<realm>' on the realm of user <userid>, and 'User.Modify' permissions to '/access/groups/<group>' for any group specified (or 'User.Modify' on '/access/groups' if you pass no groups.",
+            "You need 'Realm.AllocateUser' on '/access/realm/<realm>' on the realm of user <userid>, and 'User.Modify' permissions to '/access/groups/<group>' for any group specified (or 'User.Modify' on '/access/groups' if you pass no groups). Only 'root\@pam' may set 'password' for users in the 'pam' realm.",
         check => [
             'and',
             ['userid-param', 'Realm.AllocateUser'],
@@ -343,11 +343,16 @@ __PACKAGE__->register_method({
     code => sub {
         my ($param) = @_;
 
+        my ($username, $ruid, $realm) = PVE::AccessControl::verify_username($param->{userid});
+
+        if (defined($param->{password}) && $realm eq 'pam') {
+            my $rpcenv = PVE::RPCEnvironment::get();
+            my $authuser = $rpcenv->get_user();
+            raise_perm_exc() if $authuser ne 'root@pam';
+        }
+
         PVE::AccessControl::lock_user_config(
             sub {
-                my ($username, $ruid, $realm) =
-                    PVE::AccessControl::verify_username($param->{userid});
-
                 my $usercfg = cfs_read_file("user.cfg");
 
                 # ensure "user exists" check works for case insensitive realms
