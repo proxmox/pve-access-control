@@ -15,6 +15,7 @@ my $domainscfg = {
         "pam" => { type => 'pam' },
         "pve" => { type => 'pve' },
         "syncedrealm" => { type => 'ldap' },
+        "p.m" => { type => 'ldap' },
     },
 };
 
@@ -355,5 +356,54 @@ for my $test (@$tests) {
     PVE::API2::Domains->sync($parameters);
     is_deeply($returned_user_cfg, $expected, $name);
 }
+
+# Realm names with regex metacharacters (such as '.') must be matched literally during sync.
+$initialusercfg = {
+    users => {
+        'root@pam' => { username => 'root', enable => 1 },
+        'vanished@p.m' => { username => 'vanished', enable => 1 },
+    },
+    groups => {
+        'admins-pam' => { users => {} },
+        'vanished-p.m' => { users => {} },
+    },
+    acl_root => {
+        users => {
+            'root@pam' => {},
+            'vanished@p.m' => {},
+        },
+        groups => {
+            'admins-pam' => {},
+            'vanished-p.m' => {},
+        },
+    },
+};
+$sync_response = { user => [], groups => [] };
+$returned_user_cfg = {};
+PVE::API2::Domains->sync({
+    realm => 'p.m',
+    'remove-vanished' => 'acl;entry;properties',
+    scope => 'both',
+});
+is_deeply(
+    $returned_user_cfg,
+    {
+        users => {
+            'root@pam' => { username => 'root', enable => 1 },
+        },
+        groups => {
+            'admins-pam' => { users => {} },
+        },
+        acl_root => {
+            users => {
+                'root@pam' => {},
+            },
+            groups => {
+                'admins-pam' => {},
+            },
+        },
+    },
+    "realm name with '.' does not match other realms during sync removal",
+);
 
 done_testing();
