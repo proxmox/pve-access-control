@@ -33,6 +33,10 @@ my (
         $tfa_unlock_calls++;
         return 1;
     }
+
+    sub tfa_lock_status($self, $userid) {
+        return undef;
+    }
 }
 
 my $read = sub($file) {
@@ -310,5 +314,130 @@ for my $caller (qw(user-admin@pve admin@pve)) {
     is($set_password_calls, 1, "$caller pve create_user called domain_set_password");
     like($user_cfg_raw, qr/^user:bob\@pve:1:/m, "pve user created with password by $caller");
 }
+
+# index and read_user: redact raw 'keys' to 'x' unless caller has User.Modify on the target (or is
+# self), keeping non-secret TFA markers ('x', 'x!<type>') intact and exposing root@pam's raw 'keys'
+# only to root@pam
+sub setup_keys_config() {
+    $user_cfg_raw = <<~'EOF';
+        user:root@pam:1:0:::::rootsecret:
+        user:auditor@pve:1:0:::::auditorsecret:
+        user:user-admin@pve:1:0:::::adminsecret:
+        user:group-mod@pve:1:0:::::groupmodsecret:
+        user:alice@pve:1:0:::::alicesecret:
+        user:bob@pve:1:0:::::bobsecret:
+        user:marker@pve:1:0:::::x:
+        user:oath@pve:1:0:::::x!oath:
+        user:notfa@pve:1:0::::::
+
+        group:g1:alice@pve:
+
+        acl:1:/:auditor@pve,group-mod@pve:PVEAuditor:
+        acl:1:/access:user-admin@pve:PVEUserAdmin:
+        acl:1:/access/groups/g1:group-mod@pve:PVEUserAdmin:
+        EOF
+}
+
+sub call_result($authuser, $method, $param) {
+    $rpcenv->{user_cfg} = PVE::AccessControl::parse_user_config('user.cfg', $user_cfg_raw);
+    $rpcenv->{aclcache} = {};
+    $rpcenv->set_user($authuser);
+
+    my $info = PVE::API2::User->map_method_by_name($method);
+    $rpcenv->check_api2_permissions($info->{permissions}, $authuser, {%$param});
+    return PVE::API2::User->$method({%$param});
+}
+
+sub index_keys($authuser) {
+    setup_keys_config();
+    my $list = call_result($authuser, 'index', {});
+    return { map { $_->{userid} => $_->{keys} } @$list };
+}
+
+sub read_keys($authuser, $target) {
+    setup_keys_config();
+    my $res = call_result($authuser, 'read_user', { userid => $target });
+    return $res->{keys};
+}
+
+my $auditor_idx = index_keys('auditor@pve');
+is($auditor_idx->{'auditor@pve'}, 'auditorsecret', 'PVEAuditor sees own keys in index');
+is($auditor_idx->{'alice@pve'}, 'x',
+    'PVEAuditor gets redacted marker for other user keys in index');
+is($auditor_idx->{'root@pam'}, 'x', 'PVEAuditor gets redacted marker for root@pam keys in index');
+is($auditor_idx->{'marker@pve'}, 'x', 'PVEAuditor keeps x marker in index');
+is($auditor_idx->{'oath@pve'}, 'x!oath', 'PVEAuditor keeps x!oath marker in index');
+is(
+    $auditor_idx->{'notfa@pve'},
+    undef,
+    'PVEAuditor gets no keys field for user without keys in index',
+);
+is(
+    read_keys('auditor@pve', 'auditor@pve'),
+    'auditorsecret',
+    'PVEAuditor sees own keys in read_user',
+);
+is(
+    read_keys('auditor@pve', 'alice@pve'),
+    'x',
+    'PVEAuditor gets redacted marker for other user keys in read_user',
+);
+is(
+    read_keys('auditor@pve', 'root@pam'),
+    'x',
+    'PVEAuditor gets redacted marker for root@pam keys in read_user',
+);
+is(read_keys('auditor@pve', 'marker@pve'), 'x', 'PVEAuditor keeps x marker in read_user');
+is(read_keys('auditor@pve', 'oath@pve'), 'x!oath', 'PVEAuditor keeps x!oath marker in read_user');
+is(
+    read_keys('auditor@pve', 'notfa@pve'),
+    undef,
+    'PVEAuditor gets no keys field for user without keys in read_user',
+);
+
+my $uadmin_idx = index_keys('user-admin@pve');
+is($uadmin_idx->{'alice@pve'}, 'alicesecret', 'PVEUserAdmin sees regular user keys in index');
+is($uadmin_idx->{'root@pam'}, 'x', 'PVEUserAdmin gets redacted marker for root@pam keys in index');
+is(
+    read_keys('user-admin@pve', 'alice@pve'),
+    'alicesecret',
+    'PVEUserAdmin sees regular user keys in read_user',
+);
+is(
+    read_keys('user-admin@pve', 'root@pam'),
+    'x',
+    'PVEUserAdmin gets redacted marker for root@pam keys in read_user',
+);
+
+my $gmod_idx = index_keys('group-mod@pve');
+is(
+    $gmod_idx->{'alice@pve'},
+    'alicesecret',
+    'group-scoped User.Modify sees group member keys in index',
+);
+is(
+    $gmod_idx->{'bob@pve'},
+    'x',
+    'group-scoped User.Modify gets redacted marker for non-member keys in index',
+);
+is(
+    read_keys('group-mod@pve', 'alice@pve'),
+    'alicesecret',
+    'group-scoped User.Modify sees group member keys in read_user',
+);
+is(
+    read_keys('group-mod@pve', 'bob@pve'),
+    'x',
+    'group-scoped User.Modify gets redacted marker for non-member keys in read_user',
+);
+
+my $alice_idx = index_keys('alice@pve');
+is($alice_idx->{'alice@pve'}, 'alicesecret', 'unprivileged user sees own keys in index');
+
+my $root_idx = index_keys('root@pam');
+is($root_idx->{'root@pam'}, 'rootsecret', 'root@pam sees own keys in index');
+is($root_idx->{'alice@pve'}, 'alicesecret', 'root@pam sees other user keys in index');
+is(read_keys('root@pam', 'root@pam'), 'rootsecret', 'root@pam sees own keys in read_user');
+is(read_keys('root@pam', 'alice@pve'), 'alicesecret', 'root@pam sees other user keys in read_user');
 
 done_testing();

@@ -156,12 +156,19 @@ my $check_root_only = sub {
 };
 
 my $extract_user_data = sub {
-    my ($data, $full) = @_;
+    my ($data, $full, $include_keys) = @_;
 
     my $res = {};
 
-    foreach my $prop (qw(enable expire firstname lastname email comment keys)) {
+    foreach my $prop (qw(enable expire firstname lastname email comment)) {
         $res->{$prop} = $data->{$prop} if defined($data->{$prop});
+    }
+    if (defined(my $keys = $data->{keys})) {
+        if ($include_keys || $keys =~ /^x(?:!.*)?\z/) {
+            $res->{keys} = $keys;
+        } elsif (length($keys)) {
+            $res->{keys} = 'x';
+        }
     }
 
     return $res if !$full;
@@ -179,7 +186,7 @@ __PACKAGE__->register_method({
     description => "User index.",
     permissions => {
         description =>
-            "The returned list is restricted to users where you have 'User.Modify' or 'Sys.Audit' permissions on '/access/groups' or on a group the user belongs too. But it always includes the current (authenticated) user.",
+            "The returned list is restricted to users where you have 'User.Modify' or 'Sys.Audit' permissions on '/access/groups' or on a group the user belongs too. But it always includes the current (authenticated) user. Non-marker 'keys' values are redacted to 'x' unless you are the user or have 'User.Modify' on that user (and for 'root\@pam', only 'root\@pam' gets the raw value).",
         user => 'all',
     },
     protected => 1, # to access priv/tfa.cfg
@@ -258,6 +265,10 @@ __PACKAGE__->register_method({
         my $groups = $rpcenv->filter_groups($authuser, $privs, 1);
         my $allowed_users = $rpcenv->group_member_join([keys %$groups]);
 
+        my $can_modify_all = $rpcenv->check($authuser, "/access/groups", ['User.Modify'], 1);
+        my $modify_groups = $rpcenv->filter_groups($authuser, ['User.Modify'], 1);
+        my $modifiable_users = $rpcenv->group_member_join([keys %$modify_groups]);
+
         my $tfa_cfg = cfs_read_file('priv/tfa.cfg');
 
         foreach my $user (sort keys %{ $usercfg->{users} }) {
@@ -265,7 +276,10 @@ __PACKAGE__->register_method({
                 next if !$allowed_users->{$user};
             }
 
-            my $entry = $extract_user_data->($usercfg->{users}->{$user}, $param->{full});
+            my $include_keys = $user eq $authuser
+                || ($user ne 'root@pam' && ($can_modify_all || $modifiable_users->{$user}));
+            my $entry =
+                $extract_user_data->($usercfg->{users}->{$user}, $param->{full}, $include_keys);
 
             if (defined($param->{enabled})) {
                 next if $entry->{enable} && !$param->{enabled};
@@ -400,6 +414,8 @@ __PACKAGE__->register_method({
     method => 'GET',
     description => "Get user configuration.",
     permissions => {
+        description =>
+            "Non-marker 'keys' values are redacted to 'x' unless you are the user or have 'User.Modify' on that user (and for 'root\@pam', only 'root\@pam' gets the raw value).",
         check => ['userid-group', ['User.Modify', 'Sys.Audit']],
     },
     parameters => {
@@ -437,13 +453,27 @@ __PACKAGE__->register_method({
     code => sub {
         my ($param) = @_;
 
+        my $rpcenv = PVE::RPCEnvironment::get();
+        my $authuser = $rpcenv->get_user();
+
         my ($username, undef, $domain) = PVE::AccessControl::verify_username($param->{userid});
 
         my $usercfg = cfs_read_file("user.cfg");
 
         my $data = PVE::AccessControl::check_user_exist($usercfg, $username);
 
-        return &$extract_user_data($data, 1);
+        my $include_keys = $username eq $authuser
+            || (
+                $username ne 'root@pam'
+                && $rpcenv->exec_api2_perm_check(
+                    ['userid-group', ['User.Modify']],
+                    $authuser,
+                    { userid => $username },
+                    1,
+                )
+            );
+
+        return &$extract_user_data($data, 1, $include_keys);
     },
 });
 
