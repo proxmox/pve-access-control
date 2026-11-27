@@ -62,5 +62,15 @@ ok(
     !eval { $rpcenv->check_vm_perm('eve@pve', 102, undef, ['VM.Config.Network']); 1 },
     'privileges on pool 0 do not count for a guest outside it',
 );
+is(
+    $rpcenv->check_vm_perm('eve@pve', 102, '0', ['VM.Config.Network'], undef, 1),
+    1,
+    'check_vm_perm returns 1 on pool hit when noerr is set',
+);
+is(
+    $rpcenv->check_vm_perm('eve@pve', 102, undef, ['VM.Config.Network'], undef, 1),
+    undef,
+    'check_vm_perm returns undef on denial when noerr is set',
+);
 
 done_testing();
