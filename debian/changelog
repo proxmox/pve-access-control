@@ -1,3 +1,54 @@
+libpve-access-control (9.2.4) trixie; urgency=medium
+
+  * api: users: harden management of 'root@pam':
+    - Forbid deleting 'root@pam' for all callers. Previously, deleting
+      'root@pam' wiped its TFA configuration, API tokens, groups, and metadata
+      before the default user config recreated 'root@pam' as enabled and
+      without TFA.
+    - Restrict modifying 'root@pam', unlocking its TFA lockout, and creating,
+      updating, or removing its API tokens to 'root@pam' itself (API tokens of
+      'root@pam' do not count). Disabling 'root@pam' stays possible as
+      'root@pam' via the API, web interface, or pveum, and re-enabling remains
+      possible via the local pveum CLI.
+
+  * api: users: redact raw two-factor 'keys' values to 'x' when listing or
+    reading users unless the caller is the user itself or has 'User.Modify' on
+    that user (and for 'root@pam', only 'root@pam' gets the raw value). This
+    prevents read-only auditors from seeing un-migrated legacy OATH TOTP
+    seeds, while keeping non-secret TFA markers intact so the web interface
+    still shows TFA and lockout status.
+
+  * api: users: only allow 'root@pam' to set a password when creating a user
+    in the 'pam' realm, matching the password change endpoint. Previously,
+    callers with 'Realm.AllocateUser' on '/access/realm/pam' and 'User.Modify'
+    could change local host passwords via usermod. Creating 'pam' user entries
+    without a password stays allowed. Also pass '--' before the username to
+    usermod so names starting with '-' cannot be parsed as options.
+
+  * api: ticket: reject creating tickets for other users with a 'root@pam'
+    ticket once 'root@pam' is disabled or expired, instead of still accepting
+    the unexpired ticket.
+
+  * api: ticket: enforce two-factor authentication when verifying credentials
+    against a path and privilege list, so TFA-enabled accounts can no longer
+    pass that check with only a password. Also return a full ticket when a
+    valid one-step 'otp' is passed alongside the password, instead of
+    returning a pending TFA challenge.
+
+  * api: openid: validate the 'email' claim before storing it on user
+    autocreation, logging and omitting invalid values instead of aborting
+    login. Previously, an IdP claim containing a newline could inject
+    arbitrary lines into user.cfg. As defense in depth, also drop and warn on
+    'email' or 'keys' values containing colons or line breaks when writing
+    user.cfg.
+
+  * api: realms: match realm names literally during LDAP and AD realm sync, so
+    a realm name containing dots (such as 'p.m') no longer matches users or
+    groups of other realms (such as 'pam') when removing vanished entries or
+    ACLs.
+
+ -- Proxmox Support Team <support@proxmox.com>  Fri, 27 Nov 2026 12:20:56 +0100
+
 libpve-access-control (9.2.3) trixie; urgency=medium
 
   * rpcenv: accept SDN.Allocate instead of Permissions.Modify for modifying
