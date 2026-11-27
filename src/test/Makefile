@@ -22,6 +22,7 @@ check:
 	perl -I.. user-api-permissions-test.pl
 	perl -I.. acl-api-members-test.pl
 	perl -I.. acl-api-permissions-test.pl
+	perl -I.. normalize-path-test.pl
 	perl -I.. token-api-permissions-test.pl
 	perl -I.. ticket-verify-test.pl
 	perl -I.. ticket-create-test.pl
