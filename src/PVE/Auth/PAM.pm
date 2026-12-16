@@ -62,12 +62,12 @@ sub authenticate_user {
 
         my $res;
 
-        if (($res = $pamh->pam_authenticate(0)) != PAM_SUCCESS) {
+        if (($res = $pamh->pam_authenticate(PAM_DISALLOW_NULL_AUTHTOK)) != PAM_SUCCESS) {
             my $err = $pamh->pam_strerror($res);
             die "$err\n";
         }
 
-        if (($res = $pamh->pam_acct_mgmt(0)) != PAM_SUCCESS) {
+        if (($res = $pamh->pam_acct_mgmt(PAM_DISALLOW_NULL_AUTHTOK)) != PAM_SUCCESS) {
             my $err = $pamh->pam_strerror($res);
             die "$err\n";
         }
