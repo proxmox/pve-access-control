@@ -1,3 +1,11 @@
+libpve-access-control (9.2.5) trixie; urgency=medium
+
+  * api: users: reject 'pam' accounts without passwords (to protect against
+    confusing 'passwd -d' with 'passwd -l' which "disables" a user by removing
+    the password without actually disabling the user)
+
+ -- Proxmox Support Team <support@proxmox.com>  Thu, 17 Dec 2026 15:56:55 +0100
+
 libpve-access-control (9.2.4) trixie; urgency=medium
 
   * api: users: harden management of 'root@pam':
