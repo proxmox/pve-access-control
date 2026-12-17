@@ -13,6 +13,7 @@ use PVE::API2::AccessControl;
 use PVE::Auth::PVE;
 use PVE::Cluster;
 use PVE::RPCEnvironment;
+use PVE::Ticket;
 
 # Check that POST /access/ticket with path+privs (verify_auth) does not accept password-only auth
 # for TFA-enabled users, and that supplying a valid immediate 'otp' completes TFA in one step.
@@ -52,7 +53,16 @@ $access_control_module->mock(
         return if $old;
         return wantarray ? ($pub, time()) : $pub;
     },
-    get_csrf_secret => sub { return 'test-csrf-secret' },
+    assemble_csrf_prevention_token => sub {
+        return PVE::Ticket::assemble_csrf_prevention_token('test-csrf-secret', $_[0]);
+    },
+    verify_csrf_prevention_token => sub {
+        my $ticket_lifetime = 3600 * 2; # 2 hours
+        my $auth_graceperiod = 60 * 5; # 5 minutes
+        return PVE::Ticket::verify_csrf_prevention_token(
+            'test-csrf-secret', $_[0], $_[1], -$auth_graceperiod, $ticket_lifetime, $_[2],
+        );
+    },
     cfs_read_file => sub($file) {
         return PVE::AccessControl::parse_user_config($file, $user_cfg_raw)
             if $file eq 'user.cfg';
