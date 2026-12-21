@@ -35,7 +35,7 @@ sub authenticate_user {
         $client_ip = $rpcenv->get_client_ip();
     }
 
-    PVE::Tools::run_fork(sub {
+    my $res = PVE::Tools::run_fork(sub {
         my $pamh = Authen::PAM->new(
             'proxmox-ve-auth',
             $username,
@@ -76,6 +76,8 @@ sub authenticate_user {
 
         return 1;
     });
+
+    die "error during PAM authentication\n" if $res != 1;
 
     return 1;
 }
